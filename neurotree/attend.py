@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .keys import load_model, words
+from .keys import load_query_model, words
 
 DAY = 86400.0
 ATTENTION_SOURCES = ("claude_sessions", "claude_mem")
@@ -88,7 +88,7 @@ class Index:
         if self.vecs is None:
             return None
         if self.model is None:
-            self.model = load_model()
+            self.model = load_query_model()
             if self.model is None:
                 self.vecs = None
                 return None
@@ -108,6 +108,16 @@ def has_keys(db_path) -> bool:
         db.close()
 
 
+def open_index(db_path, vectors: bool = True) -> Index:
+    """What a question or `now` needs: read from the pack the index run left in graph.db, or load() without one.
+    A packed index has no by_id and no session maps; use load() for those."""
+    if not has_keys(db_path):
+        return load(db_path, vectors)  # raises NoKeys
+    from . import pack
+    db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    return pack.read(db, db_path, vectors) or load(db_path, vectors)
+
+
 def load(db_path, vectors: bool = True) -> Index:
     """Everything a query needs, in arrays (about a second for 50k nodes)."""
     if not has_keys(db_path):
@@ -115,7 +125,7 @@ def load(db_path, vectors: bool = True) -> Index:
     db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     rows = db.execute("SELECT rowid, id, kind, level, parent, label, path, project, json_extract(meta, '$.summary'), "
                       "json_extract(meta, '$.ts'), json_extract(meta, '$.noise'), json_extract(meta, '$.rel') "
-                      "FROM nodes").fetchall()
+                      "FROM nodes ORDER BY rowid").fetchall()
     n = len(rows)
     by_id = {r[1]: i for i, r in enumerate(rows)}
     rowid = {r[0]: i for i, r in enumerate(rows)}
@@ -160,6 +170,9 @@ def load(db_path, vectors: bool = True) -> Index:
             mat = np.frombuffer(b"".join(b[1] for b in blobs), dtype=np.float16).reshape(n, -1)
             vecs = np.empty(mat.shape, dtype=np.float32)
             vecs[order] = mat
+        elif not blobs:
+            from .pack import vectors_of
+            vecs = vectors_of(db, n)
     roots = sorted(((r[6], i) for i, r in enumerate(rows) if r[2] == "project" and r[6]), key=lambda x: -len(x[0]))
     copies = defaultdict(list)  # the same file in sibling repos (a copied project): same relative path and first line
     for i, r in enumerate(rows):

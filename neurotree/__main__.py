@@ -62,7 +62,7 @@ def main(argv=None) -> None:
         bench(db, load_settings(Path(a.settings) if a.settings else None).claude_projects)
         return
     try:
-        ix = attend.load(db, vectors=a.command == "ask")
+        ix = attend.load(db, vectors=False) if a.command == "node" else attend.open_index(db, vectors=a.command == "ask")
     except attend.NoKeys as e:
         sys.exit(str(e))
     if a.command == "ask":
