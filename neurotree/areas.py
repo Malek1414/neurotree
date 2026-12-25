@@ -20,7 +20,7 @@ STOP = {"project", "projects", "the", "and", "for", "site", "code", "test", "tes
 
 
 def coattention(store) -> nx.Graph:
-    project_of = {n["id"]: (n["id"] if n["kind"] == "project" else n["project"]) for n in store.nodes()}
+    project_of = store.column("CASE kind WHEN 'project' THEN id ELSE project END")
     sessions = defaultdict(set)
     for e in store.events(("claude_sessions", "claude_mem")):
         p = project_of.get(e["item"])
@@ -65,7 +65,7 @@ def _slug(name: str, taken) -> str:
 
 
 def project_attention(store) -> Counter:
-    project_of = {n["id"]: (n["id"] if n["kind"] == "project" else n["project"]) for n in store.nodes()}
+    project_of = store.column("CASE kind WHEN 'project' THEN id ELSE project END")
     out = Counter()
     for e in store.events(("claude_sessions", "claude_mem")):
         p = project_of.get(e["item"])

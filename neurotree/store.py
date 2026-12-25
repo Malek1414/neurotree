@@ -32,15 +32,14 @@ class Store:
     # nodes
     def upsert_node(self, id: str, kind: str, level: int, label: str, parent: str | None = None,
                     path: str | None = None, project: str | None = None, **meta) -> None:
-        row = self.db.execute("SELECT meta FROM nodes WHERE id=?", (id,)).fetchone()
-        if row:
+        new = self.db.execute("INSERT INTO nodes VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
+                              (id, kind, level, parent, label, path, project, json.dumps(meta))).rowcount
+        if not new:
+            row = self.db.execute("SELECT meta FROM nodes WHERE id=?", (id,)).fetchone()
             merged = {**json.loads(row["meta"]), **meta}
             self.db.execute("UPDATE nodes SET kind=?, level=?, label=?, parent=COALESCE(?, parent), "
                             "path=COALESCE(?, path), project=COALESCE(?, project), meta=? WHERE id=?",
                             (kind, level, label, parent, path, project, json.dumps(merged), id))
-        else:
-            self.db.execute("INSERT INTO nodes VALUES(?,?,?,?,?,?,?,?)",
-                            (id, kind, level, parent, label, path, project, json.dumps(meta)))
 
     def set_parent(self, id: str, parent: str) -> None:
         self.db.execute("UPDATE nodes SET parent=? WHERE id=?", (parent, id))
@@ -58,6 +57,11 @@ class Store:
     def nodes(self, kind: str | None = None) -> list[dict]:
         rows = self.db.execute("SELECT * FROM nodes WHERE kind=?", (kind,)) if kind else self.db.execute("SELECT * FROM nodes")
         return [self._node(r) for r in rows]
+
+    def column(self, name: str, kind: str | None = None) -> dict:
+        """node id -> one plain column, without building (and JSON-parsing) every node."""
+        q = f"SELECT id, {name} FROM nodes" + (" WHERE kind=?" if kind else "")
+        return dict(map(tuple, self.db.execute(q, (kind,) if kind else ())))
 
     # edges
     def add_edge(self, src: str, dst: str, kind: str, weight: float = 1.0) -> None:

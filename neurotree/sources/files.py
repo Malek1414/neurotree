@@ -55,6 +55,37 @@ def folder_project(root: str, path: str, counts: Counter) -> tuple[str | None, s
     return first, parts[0]
 
 
+# Characters that re.I matches to an ASCII letter although str.lower() does not turn them into it (or changes length).
+_ODD_CASE = re.compile("[\u0130\u0131\u017f\u212a]")
+
+
+def _plain(name: str) -> bool:
+    """str.lower() and re.I agree on what matches this name: ASCII, characters without case, German and accented
+    vowels."""
+    return all(c.isascii() or c in "äöüàâéèêëîïôùûçñ" or c == c.lower() == c.upper() for c in name)
+
+
+def mention_finder(names):
+    """-> f(text) = the project names a text mentions, lowercased: the matches of \\b(longest|names|first)\\b,
+    ignoring case. Ignoring case makes the regex engine try every name at every word; matching lowercased text with
+    the names grouped by first letter lets it skip nearly all of them."""
+    ordered = sorted(map(re.escape, names), key=len, reverse=True)
+    slow = re.compile(r"\b(" + "|".join(ordered) + r")\b", re.I)
+    by_first = {}
+    for name in sorted(names, key=lambda n: len(re.escape(n)), reverse=True):
+        by_first.setdefault(name[0], []).append(re.escape(name[1:]))
+    fast = re.compile(r"\b(?:" + "|".join(f"{re.escape(c)}(?:{'|'.join(rest)})" for c, rest in by_first.items())
+                      + r")\b") if all(_plain(n) for n in names) else None
+
+    def find(text: str) -> set:
+        if fast and (text.isascii() or not _ODD_CASE.search(text)):
+            low = text.lower()
+            if len(low) == len(text):
+                return set(fast.findall(low))
+        return {m.lower() for m in slow.findall(text)}
+    return find
+
+
 def index_files(store, roots, repo_roots: set, since_days: int, extra=(), now: float | None = None,
                 cache=None) -> dict:
     now = now or time.time()
@@ -65,8 +96,7 @@ def index_files(store, roots, repo_roots: set, since_days: int, extra=(), now: f
         if len(parts) > 1:
             counts[os.path.join(root, parts[0])] += 1
     names = {n["label"].lower(): n["id"] for n in store.nodes("project") if len(n["label"]) >= 4}
-    mention = (re.compile(r"\b(" + "|".join(sorted(map(re.escape, names), key=len, reverse=True)) + r")\b", re.I)
-               if names else None)
+    mention = mention_finder(names) if names else None
     names_key = hashlib.sha1("|".join(sorted(names)).encode()).hexdigest()[:12]
     if cache:
         cache.preload("mention")
@@ -94,7 +124,7 @@ def index_files(store, roots, repo_roots: set, since_days: int, extra=(), now: f
                         text = fh.read(MENTION_BYTES)
                 except OSError:
                     continue
-                hits = sorted({m.lower() for m in mention.findall(text)})
+                hits = sorted(mention(text))
                 if cache:
                     cache.put("mention", p, stamp, hits)
             for hit in hits:

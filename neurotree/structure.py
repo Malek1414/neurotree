@@ -37,6 +37,18 @@ def _read(path: Path) -> str | None:
         return None
 
 
+def _statements(tree):
+    """Every statement in the module. Imports are statements, so walking the expressions too (ast.walk) finds no more."""
+    todo = [tree]
+    while todo:
+        node = todo.pop()
+        yield node
+        for name in ("body", "orelse", "finalbody", "handlers", "cases"):
+            block = getattr(node, name, None)
+            if isinstance(block, list):  # a list of statements, except handlers and match cases, that hold one
+                todo += block
+
+
 def scan_python(repo: Path, kept: dict[str, str]) -> tuple[set, list]:
     mods = {}
     for rel, fid in kept.items():
@@ -60,7 +72,7 @@ def scan_python(repo: Path, kept: dict[str, str]) -> tuple[set, list]:
         for node in tree.body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 defs.append((fid, node.name, node.lineno))
-        for node in ast.walk(tree):
+        for node in _statements(tree):
             if isinstance(node, ast.Import):
                 targets = [a.name for a in node.names]
             elif isinstance(node, ast.ImportFrom):
@@ -114,23 +126,24 @@ def add_structure(store, repo, kept: dict[str, str]) -> dict:
 
 def _pagerank(nodes: list, succ: dict, alpha: float = 0.85, iters: int = 60) -> dict:
     n = len(nodes)
-    pr = dict.fromkeys(nodes, 1.0 / n)
+    at = {u: i for i, u in enumerate(nodes)}
+    links = [(at[u], [at[v] for v in succ[u]]) for u in nodes if succ.get(u)]
+    ends = [at[u] for u in nodes if not succ.get(u)]
+    pr = [1.0 / n] * n
     for _ in range(iters):
-        dangling = alpha * sum(pr[u] for u in nodes if not succ.get(u)) / n
-        new = dict.fromkeys(nodes, (1 - alpha) / n + dangling)
-        for u in nodes:
-            out = succ.get(u)
-            if out:
-                share = alpha * pr[u] / len(out)
-                for v in out:
-                    new[v] += share
+        dangling = alpha * sum([pr[u] for u in ends]) / n
+        new = [(1 - alpha) / n + dangling] * n
+        for u, out in links:
+            share = alpha * pr[u] / len(out)
+            for v in out:
+                new[v] += share
         pr = new
-    return pr
+    return dict(zip(nodes, pr))
 
 
 def pagerank_by_project(store) -> dict[str, float]:
     """PageRank inside each project's import graph, scaled so each project's top module is 1.0."""
-    project = {n["id"]: n["project"] for n in store.nodes("file")}
+    project = store.column("project", "file")
     graphs = defaultdict(lambda: defaultdict(set))
     for e in store.edges("import"):
         p = project.get(e["src"])

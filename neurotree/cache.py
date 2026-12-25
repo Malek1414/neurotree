@@ -3,6 +3,7 @@ It lives next to graph.db but is never replaced; deleting it only makes the next
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import zlib
 from pathlib import Path
@@ -59,7 +60,7 @@ class Cache:
 def file_stamp(path) -> str | None:
     """size:mtime_ns, or None when the file is gone."""
     try:
-        st = Path(path).stat()
+        st = os.stat(path)
     except OSError:
         return None
     return f"{st.st_size}:{st.st_mtime_ns}"
